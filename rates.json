@@ -1,6 +1,6 @@
 {
- "asof": "2026-11-30",
- "source": "Moneyfacts, Which?, Be Clever With Your Cash and Castle Trust's own page, checked 30 Nov 2026. FSCS-protected UK banks only; Sharia and non-FSCS products excluded.",
+ "asof": "2026-12-07",
+ "source": "DepositScout, Moneyfacts, and provider pages (Zopa, Union Bank of India UK, Raisin UK), checked 7 Dec 2026. FSCS-protected UK banks only; Sharia and non-FSCS products excluded.",
  "categories": {
   "instant": [
    {
@@ -11,30 +11,30 @@
    {
     "provider": "Zopa",
     "rate": 0.0456,
-    "note": "Zopa Limited Access · FSCS · max 3 withdrawals a year"
+    "note": "Zopa Limited Access · FSCS · 3 withdrawals/yr · incl 1.06% 12m bonus"
    }
   ],
   "1y": [
    {
-    "provider": "Castle Trust",
-    "rate": 0.0531,
-    "note": "Castle Trust Bank 1 Year Fixed Rate e-Saver · FSCS · £1,000 min"
+    "provider": "Union Bank of India UK",
+    "rate": 0.0535,
+    "note": "Union Bank of India (UK) 1 Year Fixed Deposit · FSCS · £1,000 min"
    },
    {
     "provider": "Morgan Stanley",
-    "rate": 0.052,
+    "rate": 0.0535,
     "note": "Morgan Stanley 1 Year Fixed via Raisin UK · FSCS · £1,000 min"
    }
   ],
   "2y": [
    {
-    "provider": "Castle Trust",
-    "rate": 0.0539,
-    "note": "Castle Trust Bank 2 Year Fixed Rate e-Saver · FSCS · £1,000 min"
+    "provider": "Hampshire Trust",
+    "rate": 0.054,
+    "note": "Hampshire Trust Bank 2 Year Online Fixed Saver · FSCS · £1 min"
    },
    {
     "provider": "Morgan Stanley",
-    "rate": 0.0535,
+    "rate": 0.054,
     "note": "Morgan Stanley 2 Year Fixed via Raisin UK · FSCS · £1,000 min"
    }
   ]
