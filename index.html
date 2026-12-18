@@ -554,9 +554,14 @@ function parseHoldings(t){
   t=String(t||'');
   if(/&quot;|<\w/.test(t)){const doc=new DOMParser().parseFromString(t,'text/html'); t=doc.body?doc.body.textContent:t;}
   const a=t.indexOf('{'), b=t.lastIndexOf('}'); if(a<0||b<=a) throw 0;
-  const d=JSON.parse(t.slice(a,b+1)); if(!Array.isArray(d.holdings)) throw 0; return d;}
+  const d=JSON.parse(t.slice(a,b+1)); if(!Array.isArray(d.holdings)&&!(d.settings&&data)) throw 0; return d;}
 function useHoldings(t){
-  try{const d=parseHoldings(t); save(d); render(); note(`Imported ${d.holdings.length} holdings.`);}
+  try{const d=parseHoldings(t);
+    if(!Array.isArray(d.holdings)){  // settings-only file: merge into the holdings already on this device
+      const s=data.settings??={}; Object.assign(s,d.settings);
+      if(d.settings.tax_rates) s.tax_rates={...(s.tax_rates||{}),...d.settings.tax_rates};
+      save(data); render(); note('Settings imported. Holdings unchanged.'); return;}
+    save(d); render(); note(`Imported ${d.holdings.length} holdings.`);}
   catch{note('That is not a holdings file. Use the holdings.json Claude produced.',true);}}
 async function pasteHoldings(){
   try{const t=await navigator.clipboard.readText(); if(t&&t.includes('holdings')) return useHoldings(t);}catch{}
