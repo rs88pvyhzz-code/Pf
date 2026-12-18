@@ -9,6 +9,7 @@ TICKERS = ["CSPX.L", "CUKX.L", "III.L", "RCP.L", "SHEL.L", "SIE.DE", "SKWD", "SM
            "VUSA.L", "VV", "XDEW.L", "XDEX.L", "XMJP.L", "VWRL.L"]
 FX = ["GBPUSD=X", "EURGBP=X"]
 D = datetime.date
+BASE_DATE = D(2026, 10, 29)  # holdings file baseline ("Since 29 Oct")
 
 
 def back(day, months=0, days=0, years=0):
@@ -54,7 +55,8 @@ def chart(sym):
             "w": rnd(close_on_or_before(rows, back(last_d, days=7))),
             "m": rnd(close_on_or_before(rows, back(last_d, months=1))),
             "y": rnd(close_on_or_before(rows, back(last_d, years=1))),
-            "ytd": rnd(close_on_or_before(rows, D(last_d.year - 1, 12, 31)))}
+            "ytd": rnd(close_on_or_before(rows, D(last_d.year - 1, 12, 31))),
+            "base": rnd(close_on_or_before(rows, BASE_DATE))}
 
 
 def main():
