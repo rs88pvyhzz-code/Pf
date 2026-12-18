@@ -1,0 +1,69 @@
+name: Update prices
+# GitHub's scheduler drops most requested runs: on 17 Dec it delivered 6 of 32, the first
+# at 12:51 UTC; on 18 Dec none by 10:45. So the job keeps itself alive: each run refreshes
+# prices every INTERVAL seconds during market hours, sleeps outside them, and just before
+# the 6-hour job limit dispatches its own successor. The crons are now only a backup to
+# restart the chain if it ever breaks; a run that finds another run queued or running
+# does not dispatch, so there is only ever one chain.
+on:
+  schedule:
+    - cron: "7 6-21 * * 1-5"
+    - cron: "37 6-21 * * 1-5"
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+concurrency:
+  group: update-prices
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: write     # lets the run dispatch its successor
+env:
+  INTERVAL: 300      # seconds between refreshes; the page reads raw, so the Pages 10-builds-an-hour limit no longer matters
+  OPEN_HOUR_UTC: 7   # London opens 08:00 UK = 07:00 or 08:00 UTC
+  STOP_HOUR_UTC: 22  # US close is 21:00 UTC; one last refresh after it
+  MAX_SECONDS: 19800 # 5h30m, inside the 6h job limit
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Refresh prices in a loop
+        run: |
+          git config user.name "price-bot"
+          git config user.email "price-bot@users.noreply.github.com"
+          start=$(date +%s)
+          while :; do
+            h=$((10#$(date -u +%H))); dow=$(date -u +%u)
+            if [ "$dow" -le 5 ] && [ "$h" -ge "$OPEN_HOUR_UTC" ] && [ "$h" -lt "$STOP_HOUR_UTC" ]; then
+              git pull --rebase --quiet origin main || true
+              python fetch_prices.py || echo "fetch failed; will retry next cycle"
+              git add prices.json
+              if ! git diff --cached --quiet; then
+                git commit -q -m "Update prices"
+                for i in 1 2 3; do
+                  git push -q origin HEAD:main && break
+                  git pull --rebase --quiet origin main || true; sleep 5
+                done
+              fi
+            fi
+            now=$(date +%s)
+            [ $(( now - start + INTERVAL )) -ge "$MAX_SECONDS" ] && break
+            sleep "$INTERVAL"
+          done
+      - name: Hand over to the next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          others=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/update-prices.yml/runs?per_page=20" \
+            --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and (.status == \"queued\" or .status == \"in_progress\" or .status == \"pending\" or .status == \"waiting\"))] | length")
+          if [ "$others" = "0" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/update-prices.yml/dispatches" -f ref=main && echo "dispatched successor"
+          else
+            echo "$others other run(s) queued or running; they carry on"
+          fi
