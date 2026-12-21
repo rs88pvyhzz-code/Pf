@@ -1,6 +1,6 @@
 {
- "asof": "2026-12-14",
- "source": "DepositScout, Be Clever With Your Cash (9 Dec round-up) and Chetwood Bank provider page, checked 14 Dec 2026. FSCS-protected UK banks only; Sharia and non-FSCS products excluded.",
+ "asof": "2026-12-21",
+ "source": "Which? (14 Dec), Moneyfacts, DepositScout, Be Clever With Your Cash (17 Dec), The Money Unpacked and MoneySuperMarket, checked 21 Dec 2026. FSCS-protected UK banks only; Sharia and non-FSCS products excluded.",
  "categories": {
   "instant": [
    {
@@ -9,33 +9,33 @@
     "note": "Cahoot Sunny Day Saver · FSCS · max £3,000 · 12 months then 1%"
    },
    {
-    "provider": "Zopa",
-    "rate": 0.0456,
-    "note": "Zopa Limited Access · FSCS · 3 withdrawals/yr · incl 1.06% 12m bonus"
+    "provider": "Cahoot",
+    "rate": 0.0452,
+    "note": "Cahoot Simple Saver · FSCS · max £500,000 · 12 months then 3%"
    }
   ],
   "1y": [
    {
+    "provider": "Morgan Stanley",
+    "rate": 0.0538,
+    "note": "Morgan Stanley 1 Year Fixed (via Raisin) · FSCS · £1,000 min"
+   },
+   {
     "provider": "Chetwood Bank",
     "rate": 0.0537,
     "note": "Chetwood 1 Year Fixed Rate savings · FSCS · £1,000 min · sole only"
-   },
-   {
-    "provider": "Union Bank of India UK",
-    "rate": 0.0535,
-    "note": "Union Bank of India (UK) 1 Year Fixed Deposit · FSCS · £1,000 min"
    }
   ],
   "2y": [
    {
-    "provider": "United Trust Bank",
-    "rate": 0.0541,
-    "note": "United Trust Bank 2 Year Bond · FSCS · £5,000 min"
+    "provider": "Morgan Stanley",
+    "rate": 0.0543,
+    "note": "Morgan Stanley 2 Year Fixed (via Raisin) · FSCS · £1,000 min"
    },
    {
-    "provider": "Hampshire Trust",
-    "rate": 0.054,
-    "note": "Hampshire Trust Bank 2 Year Online Fixed Saver · FSCS · £1 min"
+    "provider": "OakNorth",
+    "rate": 0.0542,
+    "note": "OakNorth 2 Year Fixed Term Savings · FSCS · £1 min"
    }
   ]
  }
