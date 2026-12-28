@@ -3,6 +3,7 @@ Run by the GitHub Action. Holds tickers and prices only - no amounts.
 For each symbol: latest close, previous close, and closes 1 week, 1 month,
 1 year ago and at the last year end (for week / month / year moves)."""
 import json, time, datetime, urllib.request
+from zoneinfo import ZoneInfo
 
 TICKERS = ["CSPX.L", "CUKX.L", "III.L", "RCP.L", "SHEL.L", "SIE.DE", "SKWD", "SMT.L",
            "VALL.L", "VAPX.L", "VBK", "VERX.L", "VHT", "VJPB.L", "VUAG.L", "VUKE.L",
@@ -35,40 +36,71 @@ def close_on_or_before(rows, target):
     return best
 
 
-def chart(sym):
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=13mo&interval=1d"
+def fetch(sym):
+    """(meta, sorted [(date, close)], splits [(date, ratio)]), dates in the exchange's own time zone."""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=13mo&interval=1d&events=split"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     r = json.load(urllib.request.urlopen(req, timeout=25))["chart"]["result"][0]
+    tz = ZoneInfo(r["meta"].get("exchangeTimezoneName") or "UTC")
+    day = lambda t: datetime.datetime.fromtimestamp(t, tz).date()
     byday = {}
     for t, c in zip(r["timestamp"], r["indicators"]["quote"][0]["close"]):
         if c is not None:  # keep the last bar for each date (Yahoo sometimes repeats today)
-            byday[datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date()] = c
-    rows = sorted(byday.items())
+            byday[day(t)] = c
+    splits = sorted((day(e["date"]), e["numerator"] / e["denominator"])
+                    for e in r.get("events", {}).get("splits", {}).values())
+    return r["meta"], sorted(byday.items()), splits
+
+
+def holiday(raw):
+    """Newest London date if hardly any London line has it: the exchange is shut and the few
+    bars are off-exchange trades, not closes. None on a normal day."""
+    last = [rows[-1][0] for s, (_, rows, _) in raw.items() if s.endswith(".L")]
+    if not last or last.count(max(last)) * 3 >= len(last):
+        return None
+    return max(last)
+
+
+def summarise(meta, rows, splits, drop=None):
+    dropped = drop is not None and rows[-1][0] == drop and len(rows) > 1
+    if dropped:
+        rows = rows[:-1]
     last_d, last_c = rows[-1]
-    live = r["meta"].get("regularMarketPrice")
-    if live and abs(live / last_c - 1) < 0.2:
+    live = None if dropped else meta.get("regularMarketPrice")
+    if live and 0.4 < live / last_c < 2.5:  # beyond that it is a pence/pounds glitch, not a move
         last_c = live
     prev = rows[-2][1] if len(rows) > 1 else None
     rnd = lambda v: None if v is None else round(v, 6)
-    return {"cur": r["meta"].get("currency"), "date": last_d.isoformat(),
+    out = {"cur": meta.get("currency"), "date": last_d.isoformat(),
             "close": rnd(last_c), "prev": rnd(prev),
             "w": rnd(close_on_or_before(rows, back(last_d, days=7))),
             "m": rnd(close_on_or_before(rows, back(last_d, months=1))),
             "y": rnd(close_on_or_before(rows, back(last_d, years=1))),
             "ytd": rnd(close_on_or_before(rows, D(last_d.year - 1, 12, 31))),
             "base": rnd(close_on_or_before(rows, BASE_DATE))}
+    recent = [[d.isoformat(), k] for d, k in splits if d > BASE_DATE]
+    if recent:
+        out["splits"] = recent  # the app multiplies units held before these dates
+    return out
 
 
 def main():
     out = {"updated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
            "prices": {}, "fx": {}, "errors": [], "failed": []}
+    raw = {}
     for s in TICKERS + FX:
         try:
-            (out["fx"] if s in FX else out["prices"])[s] = chart(s)
+            raw[s] = fetch(s)
+            raw[s][1][-1]  # no closes at all counts as a failure
         except Exception as e:  # keep going; old prices are kept below
             out["errors"].append(f"{s}: {e}")
+            raw.pop(s, None)
             out["failed"].append(s)  # app flags these: price carried over from an earlier run
         time.sleep(0.4)
+    shut = holiday(raw)
+    for s, (meta, rows, splits) in raw.items():
+        (out["fx"] if s in FX else out["prices"])[s] = summarise(
+            meta, rows, splits, shut if s.endswith(".L") else None)
     try:
         old = json.load(open("prices.json"))
         for k in ("prices", "fx"):

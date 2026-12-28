@@ -333,8 +333,10 @@ function value(h){
   const out={now:h.value_29oct, live:false, base:{}};
   if(p&&h.units!=null){
     const now=toGBP(p,'close');
-    if(now){out.now=h.units*now; out.live=true;
-      PERIODS.forEach(([k,f])=>{const b=toGBP(p,f); out.base[k]=b?h.units*b:null;});}
+    const units=(p.splits||[]).reduce((u,[d,k])=>d>String(data.baseline).slice(0,10)?u*k:u,h.units);
+    if(now){out.now=units*now; out.live=true;
+      PERIODS.forEach(([k,f])=>{const b=toGBP(p,f); out.base[k]=b?units*b:null;});
+      if(p.date!==lastISO()) out.base.day=out.now;}
   }
   return out;
 }
@@ -343,23 +345,25 @@ const acct=h=>['ISA','SIPP','GIA'].includes(h.account)?h.account:'other';
 const short=n=>{const m=n.match(/\(([^)]+)\)\s*$/);const base=n.replace(/\s*\([^)]*\)\s*$/,'');return {base,code:m?m[1].replace(/ price$/,''):''}};
 const sum=(rs,f)=>rs.reduce((s,r)=>s+(f(r)||0),0);
 // Flag a ticker whose price did not refresh this run, or whose last close is
-// more than 3 days older than the newest close in the file (allows for one-market holidays).
+// more than 5 days older than the newest close (allows for Christmas and Easter).
 function priceFlag(t){
   const p=t&&prices?.prices?.[t]; if(!p) return null;
   const bad=prices.failed||(prices.errors||[]).map(e=>String(e).split(':')[0]);
   const failed=bad.includes(t)||(p.cur==='USD'&&bad.includes('GBPUSD=X'))||(p.cur==='EUR'&&bad.includes('EURGBP=X'));
   const last=lastDate(), d=p.date?new Date(p.date+'T12:00:00'):null;
-  const old=last&&d&&(last-d)/864e5>3;
+  const old=last&&d&&(last-d)/864e5>5;
   if(!failed&&!old) return null;
   const ds=d?d.toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'unknown date';
   return {date:ds, why:failed?'did not refresh':'stale'};
 }
 
-function lastDate(){
-  if(!prices?.prices) return null;
-  const ds=Object.values(prices.prices).map(p=>p.date).filter(Boolean).sort();
-  return ds.length?new Date(ds[ds.length-1]+'T12:00:00'):null;
+function lastISO(){
+  // newest date among the lines held, so a market he does not own cannot set the label
+  const held=new Set((data?.holdings||[]).map(h=>h.ticker));
+  const ds=Object.entries(prices?.prices||{}).filter(([t])=>held.has(t)).map(([,p])=>p.date).filter(Boolean).sort();
+  return ds.length?ds[ds.length-1]:null;
 }
+function lastDate(){const d=lastISO(); return d?new Date(d+'T12:00:00'):null;}
 function periodLabel(k){
   if(k==='week') return 'Week'; if(k==='month') return 'Month'; if(k==='year') return 'Year';
   const dt=lastDate(); if(!dt) return 'Day';
@@ -463,44 +467,58 @@ function renderCash(){
   const dd=s=>s?Math.round((new Date(s+'T00:00:00')-today)/864e5):null;
   const fmtD=s=>new Date(s+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'2-digit'});
   const pc=r=>(r*100).toFixed(2)+'%';
-  const tot=sum(C,c=>c.balance), inst=sum(C.filter(c=>!c.free),c=>c.balance), lock=tot-inst;
+  const isFree=c=>!c.free||dd(c.free)<=0;
+  const tot=sum(C,c=>c.balance), inst=sum(C.filter(isFree),c=>c.balance), lock=tot-inst;
   const intr=sum(C,c=>c.balance*(c.rate||0)), wr=intr/tot;
-  const R=rates?.categories||{}, bi=R.instant?.[0], b1=R['1y']?.[0];
-  const SWITCH_MIN=250, tr=o=>taxRate(o)??0;
+  const R=rates?.categories||{}, b1=R['1y']?.[0];
+  // Best instant rate that will take the whole balance: some headline rates stop at a few thousand.
+  const cap=x=>{const m=/max\s*£([\d,.]+)\s*(k|m)?/i.exec(x.note||''); return x.max??(m?parseFloat(m[1].replace(/,/g,''))*({k:1e3,m:1e6}[(m[2]||'').toLowerCase()]||1):Infinity);};
+  const instFor=b=>(R.instant||[]).filter(x=>cap(x)>=b).sort((a,b)=>b.rate-a.rate)[0];
+  const small=(R.instant||[]).find(x=>cap(x)<20000), bi=instFor(20000);
+  const SWITCH_MIN=250, tr0=o=>taxRate(o)??0;
+  // Savings income tax goes up 2 points on 6 April 2027. Interest over the coming year straddles
+  // it pro rata; a fix is taxed when it pays out.
+  const RISE=new Date('2027-04-06T00:00:00'), up2=r=>[.2,.4,.45].includes(r)?r+.02:r;
+  const after=Math.max(0,Math.min(1,1-(RISE-today)/(365*864e5)));
+  const tr=o=>{const r=tr0(o); return r+(up2(r)-r)*after;};
+  const trEnd=(o,days)=>(today.getTime()+days*864e5>=RISE.getTime()?up2:x=>x)(tr0(o));
   const OW=owners(), noTax=OW.some(o=>taxRate(o)==null);
   const low=[...OW].sort((a,b)=>(taxRate(a)??0)-(taxRate(b)??0))[0];   // lower-rate taxpayer takes new money
-  const allow=r=>r==null?null:r<=0.2?1000:r<=0.4?500:0;               // personal savings allowance
+  const allow=r=>r==null?null:r<0.3?1000:r<0.43?500:0;               // personal savings allowance
   const kpi=(l,v,s)=>`<div class="kpi"><span>${l}</span><b>${v}</b><small>${s}</small></div>`;
 
   // one table: available now, then locked by date
   const shown=C.filter(c=>c.balance>=1000);
-  const now=shown.filter(c=>!c.free).sort((a,b)=>b.balance-a.balance), later=shown.filter(c=>c.free).sort((a,b)=>a.free.localeCompare(b.free));
+  const now=shown.filter(isFree).sort((a,b)=>b.balance-a.balance), later=shown.filter(c=>!isFree(c)).sort((a,b)=>a.free.localeCompare(b.free));
   const row=c=>{const d=dd(c.free); const soon=c.free&&d<=45;
     const av=!c.free?'<span class="z">now</span>':`<span class="${soon?'soon':''}">${fmtD(c.free)} <small>${d<0?'due':d<=60?d+' days':Math.round(d/30.4)+' mths'}</small></span>`;
     return `<div class="cr"><span class="n"><i class="od" style="background:${ovar(c.owner)}"></i>${esc(c.name)}</span><span>${c.rate!=null?pc(c.rate):'?'}</span><span><b>${gbp(c.balance)}</b></span>${av}</div>`};
   const sub=(l,f)=>`<div class="cr g"><span>${l}</span><span></span><span>${gbp(sum(C.filter(f),c=>c.balance))}</span><span></span></div>`;
-  const accRows=sub('Available now',c=>!c.free)+now.map(row).join('')+sub('Locked',c=>!!c.free)+later.map(row).join('');
+  const accRows=sub('Available now',isFree)+now.map(row).join('')+sub('Locked',c=>!isFree(c))+later.map(row).join('');
   const best=[['instant','Instant'],['1y','1-year fixed'],['2y','2-year fixed']].map(([k,l])=>`<div class="bc"><div class="cat">${l}</div>`+(R[k]||[]).slice(0,2).map(x=>`<div class="cr" title="${esc(x.note||'')}"><span class="n">${esc(x.provider)}</span><span><b>${pc(x.rate)}</b></span></div>`).join('')+'</div>').join('');
 
   // recommendations
-  const net=(r,o)=>r*(1-tr(o));
+  const net=(r,o)=>r*(1-tr(o)), net1=(r,o,from=0)=>r*(1-trEnd(o,from+365));
   const nm=[];
   if(bi) nm.push(`<div class="rr">Needed within a year → <b>${esc(bi.provider)}</b> ${pc(bi.rate)} <small class="mut">(${pc(net(bi.rate,low))} after tax)</small></div>`);
-  if(b1) nm.push(`<div class="rr">Not needed for a year → <b>${esc(b1.provider)} 1-year fix</b> ${pc(b1.rate)} <small class="mut">(${pc(net(b1.rate,low))} after tax)</small></div>`);
+  if(small&&small!==bi) nm.push(`<div class="rr">First ${gbp(cap(small))} → <b>${esc(small.provider)}</b> ${pc(small.rate)} <small class="mut">(${pc(net(small.rate,low))} after tax)</small></div>`);
+  if(b1) nm.push(`<div class="rr">Not needed for a year → <b>${esc(b1.provider)} 1-year fix</b> ${pc(b1.rate)} <small class="mut">(${pc(net1(b1.rate,low))} after tax)</small></div>`);
   const ex=[]; const L=C.filter(c=>c.balance>2000&&c.type!=='current').sort((a,b)=>b.balance-a.balance);
   const item=(tag,title,act)=>`<div class="rr"><div class="rk"><span class="tg ${tag}">${{stay:'Stay',move:'Move',soon:'Soon',keep:'Keep',wait:'Wait'}[tag]}</span>${title}</div><div class="ra">${act}</div></div>`;
   const okStay=[];
-  L.filter(c=>c.type==='instant').forEach(c=>{const g=bi?(bi.rate-c.rate)*c.balance*(1-tr(c.owner)):0;
+  L.filter(c=>c.type==='instant').forEach(c=>{const bi=instFor(c.balance), g=bi?(bi.rate-c.rate)*c.balance*(1-tr(c.owner)):0;
     if(g>=SWITCH_MIN) ex.push(item('move',`${esc(c.name)} <small>${gbpk(c.balance)} at ${pc(c.rate)}</small>`,`Move to <b>${esc(bi.provider)}</b> ${pc(bi.rate)}: +${gbp(g)} a year after tax.`));
     else if(g>0) ex.push(item('stay',`${esc(c.name)} <small>${gbpk(c.balance)} at ${pc(c.rate)}</small>`,`Switching to the best rate gains only ${gbp(g)} a year after tax.`));
     else okStay.push(esc(c.name));});
   if(okStay.length) ex.push(item('stay',okStay.join(', '),'Already above the best instant rate.'));
-  L.filter(c=>c.type==='fixed'&&dd(c.free)<=120&&b1).forEach(c=>{const g=b1&&bi?(b1.rate-bi.rate)*c.balance*(1-tr(c.owner)):0;
+  L.filter(c=>c.type==='fixed'&&dd(c.free)<=120&&b1).forEach(c=>{const bi=instFor(c.balance), g=b1&&bi?Math.max(0,(net1(b1.rate,c.owner,Math.max(0,dd(c.free)))-bi.rate*(1-trEnd(c.owner,Math.max(0,dd(c.free))+365)))*c.balance):0;
     ex.push(item('soon',`${esc(c.name)} <small>${gbpk(c.balance)} frees ${fmtD(c.free)}</small>`,`Fix what isn't needed for a year at <b>${esc(b1.provider)}</b> (up to +${gbp(g)} a year after tax); the rest to instant.`));});
   const lk=L.filter(c=>c.type==='fixed'&&dd(c.free)>120);
   if(lk.length) ex.push(item('wait',lk.map(c=>esc(c.name)).join(', '),'Locked. Nothing to do until they mature.'));
   const rl=L.filter(c=>c.type==='relief');
-  if(rl.length) ex.push(item('keep',`${esc([...new Set(rl.map(c=>c.name))].join(', '))} <small>${gbpk(sum(rl,c=>c.balance))}, ${esc([...new Set(rl.map(c=>c.owner))].join(' & '))}</small>`,'5% a year off income tax beats any savings rate.'));
+  const relief=(xs,tag,act)=>{if(xs.length) ex.push(item(tag,`${esc([...new Set(xs.map(c=>c.name))].join(', '))} <small>${gbpk(sum(xs,c=>c.balance))}, ${esc([...new Set(xs.map(c=>c.owner))].join(' & '))}</small>`,act));};
+  relief(rl.filter(c=>taxRate(c.owner)!==0),'keep','5% a year off income tax beats any savings rate.');
+  relief(rl.filter(c=>taxRate(c.owner)===0),'soon','The relief is worth nothing without income tax to set it against.');
   body.innerHTML=`<div class="cash">
     <div class="kpis">${kpi('Savings',gbp(tot),`${C.length} accounts`)}${kpi('Available now',gbp(inst),share(inst/tot)+' of savings')}${kpi('Interest a year',gbp(intr),'average '+pc(wr))}</div>
     <div class="ccol">
