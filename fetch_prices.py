@@ -37,8 +37,9 @@ def close_on_or_before(rows, target):
 
 
 def fetch(sym):
-    """(meta, sorted [(date, close)], splits [(date, ratio)]), dates in the exchange's own time zone."""
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=13mo&interval=1d&events=split"
+    """(meta, sorted [(date, close)], splits [(date, ratio)], dividends [(ex-date, amount)]),
+    dates in the exchange's own time zone."""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=13mo&interval=1d&events=div%2Csplit"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     r = json.load(urllib.request.urlopen(req, timeout=25))["chart"]["result"][0]
     tz = ZoneInfo(r["meta"].get("exchangeTimezoneName") or "UTC")
@@ -49,19 +50,35 @@ def fetch(sym):
             byday[day(t)] = c
     splits = sorted((day(e["date"]), e["numerator"] / e["denominator"])
                     for e in r.get("events", {}).get("splits", {}).values())
-    return r["meta"], sorted(byday.items()), splits
+    divs = sorted((day(e["date"]), e["amount"]) for e in r.get("events", {}).get("dividends", {}).values())
+    return r["meta"], sorted(byday.items()), splits, divs
+
+
+def reinvested(rows, divs, target):
+    """Close on or before target, scaled down for dividends since, so that today's price over it is
+    a total return. Built from the dividends themselves: Yahoo's adjusted close leaves out the
+    dividends on London shares quoted in pence (Shell, 3i, RIT, Scottish Mortgage)."""
+    start = [d for d, _ in rows if d <= target]
+    if not start:
+        return None
+    price = close_on_or_before(rows, target)
+    for ex, amount in divs:
+        before = [c for d, c in rows if d < ex]
+        if start[-1] < ex <= rows[-1][0] and before:
+            price *= 1 - amount / before[-1]
+    return price
 
 
 def holiday(raw):
     """Newest London date if hardly any London line has it: the exchange is shut and the few
     bars are off-exchange trades, not closes. None on a normal day."""
-    last = [rows[-1][0] for s, (_, rows, _) in raw.items() if s.endswith(".L")]
+    last = [rows[-1][0] for s, (_, rows, *_) in raw.items() if s.endswith(".L")]
     if not last or last.count(max(last)) * 3 >= len(last):
         return None
     return max(last)
 
 
-def summarise(meta, rows, splits, drop=None):
+def summarise(meta, rows, splits, divs, drop=None):
     dropped = drop is not None and rows[-1][0] == drop and len(rows) > 1
     if dropped:
         rows = rows[:-1]
@@ -78,6 +95,13 @@ def summarise(meta, rows, splits, drop=None):
             "y": rnd(close_on_or_before(rows, back(last_d, years=1))),
             "ytd": rnd(close_on_or_before(rows, D(last_d.year - 1, 12, 31))),
             "base": rnd(close_on_or_before(rows, BASE_DATE))}
+    ytd = D(last_d.year - 1, 12, 31)
+    out["tr"] = {k: rnd(reinvested(rows, divs, t)) for k, t in (
+        ("prev", rows[-2][0] if len(rows) > 1 else last_d), ("w", back(last_d, days=7)),
+        ("m", back(last_d, months=1)), ("y", back(last_d, years=1)), ("ytd", ytd))}
+    paid = [[d.isoformat(), a] for d, a in divs if d <= last_d]
+    if paid:
+        out["divs"] = paid  # the app adds those since the holdings baseline to "Since"
     recent = [[d.isoformat(), k] for d, k in splits if d > BASE_DATE]
     if recent:
         out["splits"] = recent  # the app multiplies units held before these dates
@@ -98,9 +122,9 @@ def main():
             out["failed"].append(s)  # app flags these: price carried over from an earlier run
         time.sleep(0.4)
     shut = holiday(raw)
-    for s, (meta, rows, splits) in raw.items():
+    for s, (meta, rows, splits, divs) in raw.items():
         (out["fx"] if s in FX else out["prices"])[s] = summarise(
-            meta, rows, splits, shut if s.endswith(".L") else None)
+            meta, rows, splits, divs, shut if s.endswith(".L") else None)
     try:
         old = json.load(open("prices.json"))
         for k in ("prices", "fx"):

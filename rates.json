@@ -4,14 +4,14 @@
  "categories": {
   "instant": [
    {
-    "provider": "Cahoot",
-    "rate": 0.05,
-    "note": "Cahoot Sunny Day Saver · FSCS · max £3,000 · 12 months then 1%"
+    "provider": "Chip",
+    "rate": 0.046,
+    "note": "Chip Everyday Savings · FSCS via ClearBank · new customers · 12 months then 3.75%"
    },
    {
-    "provider": "Cahoot",
-    "rate": 0.0452,
-    "note": "Cahoot Simple Saver · FSCS · max £500,000 · 12 months then 3%"
+    "provider": "Ford Money",
+    "rate": 0.0434,
+    "note": "Ford Money Flexible Saver · FSCS · £1 min · no bonus"
    }
   ],
   "1y": [

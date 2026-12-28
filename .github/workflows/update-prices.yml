@@ -19,7 +19,7 @@ permissions:
   contents: write
   actions: write     # lets the run dispatch its successor
 env:
-  INTERVAL: 300      # seconds between refreshes; the page reads raw, so the Pages 10-builds-an-hour limit no longer matters
+  INTERVAL: 1800     # seconds between refreshes
   OPEN_HOUR_UTC: 7   # London opens 08:00 UK = 07:00 or 08:00 UTC
   STOP_HOUR_UTC: 22  # US close is 21:00 UTC; one last refresh after it
   MAX_SECONDS: 19800 # 5h30m, inside the 6h job limit

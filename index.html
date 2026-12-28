@@ -318,8 +318,8 @@ function setTaxRates(){
   save(data); render();}
 
 
-function toGBP(p,field){
-  const v=p[field]; if(v==null) return null;
+function toGBP(p,field,tr){
+  const v=tr?(p.tr?.[field]??p[field]):p[field]; if(v==null) return null;
   const fx=prices.fx||{};
   const r=s=>fx[s]?.[field]??fx[s]?.close;
   if(p.cur==='GBp') return v/100;
@@ -335,7 +335,9 @@ function value(h){
     const now=toGBP(p,'close');
     const units=(p.splits||[]).reduce((u,[d,k])=>d>String(data.baseline).slice(0,10)?u*k:u,h.units);
     if(now){out.now=units*now; out.live=true;
-      PERIODS.forEach(([k,f])=>{const b=toGBP(p,f); out.base[k]=b?units*b:null;});
+      PERIODS.forEach(([k,f])=>{const b=toGBP(p,f,true); out.base[k]=b?units*b:null;});
+      // dividends since the holdings file, at today's exchange rate
+      out.div=(p.divs||[]).filter(([d])=>d>String(data.baseline).slice(0,10)).reduce((s,[,a])=>s+units*(toGBP({cur:p.cur,close:a},'close')||0),0);
       if(p.date!==lastISO()) out.base.day=out.now;}
   }
   return out;
@@ -398,7 +400,7 @@ function render(){
     const m=sum(rows,r=>mv(r,k)), b=sum(rows.filter(r=>mv(r,k)!=null),r=>r.base[k]);
     return `<button class="chip" data-period="${k}" aria-pressed="${period===k}"><span>${esc(periodLabel(k))}</span>${b?`<b class="${cls(m)}">${gbp(m)} <i>${pct(m/b)}</i></b>`:'<b class="flat">waiting for data</b>'}</button>`;}).join('');
   document.querySelectorAll('[data-period]').forEach(el=>el.onclick=()=>{period=el.dataset.period;remember('period',period);render()});
-  const since=new Date(data.baseline).toLocaleDateString('en-GB',{day:'numeric',month:'short'}), sb=tot-base29;
+  const since=new Date(data.baseline).toLocaleDateString('en-GB',{day:'numeric',month:'short'}), sb=tot-base29+sum(rows,r=>r.div);
   document.getElementById('since').innerHTML=`Since ${since} <b class="${cls(sb)}">${gbp(sb)} (${pct(sb/base29)})</b>`;
 
   const byA=ACCOUNTS.map(([k,l,c])=>({k,l,c,v:sum(rows.filter(r=>acct(r)===k),r=>r.now)})).filter(x=>x.v>0);
@@ -473,8 +475,10 @@ function renderCash(){
   const R=rates?.categories||{}, b1=R['1y']?.[0];
   // Best instant rate that will take the whole balance: some headline rates stop at a few thousand.
   const cap=x=>{const m=/max\s*£([\d,.]+)\s*(k|m)?/i.exec(x.note||''); return x.max??(m?parseFloat(m[1].replace(/,/g,''))*({k:1e3,m:1e6}[(m[2]||'').toLowerCase()]||1):Infinity);};
-  const instFor=b=>(R.instant||[]).filter(x=>cap(x)>=b).sort((a,b)=>b.rate-a.rate)[0];
-  const small=(R.instant||[]).find(x=>cap(x)<20000), bi=instFor(20000);
+  // Skip teasers: a rate that later falls by more than a point ("... 12 months then 3%").
+  const okRate=x=>{const m=/then\s*(?:about\s*)?([\d.]+)\s*%/i.exec(x.note||''); return !m||x.rate-parseFloat(m[1])/100<=0.0101;};
+  const instFor=b=>(R.instant||[]).filter(x=>okRate(x)&&cap(x)>=b).sort((a,b)=>b.rate-a.rate)[0];
+  const small=(R.instant||[]).find(x=>okRate(x)&&cap(x)<20000), bi=instFor(20000);
   const SWITCH_MIN=250, tr0=o=>taxRate(o)??0;
   // Savings income tax goes up 2 points on 6 April 2027. Interest over the coming year straddles
   // it pro rata; a fix is taxed when it pays out.
@@ -506,13 +510,31 @@ function renderCash(){
   const ex=[]; const L=C.filter(c=>c.balance>2000&&c.type!=='current').sort((a,b)=>b.balance-a.balance);
   const item=(tag,title,act)=>`<div class="rr"><div class="rk"><span class="tg ${tag}">${{stay:'Stay',move:'Move',soon:'Soon',keep:'Keep',wait:'Wait'}[tag]}</span>${title}</div><div class="ra">${act}</div></div>`;
   const okStay=[];
-  L.filter(c=>c.type==='instant').forEach(c=>{const bi=instFor(c.balance), g=bi?(bi.rate-c.rate)*c.balance*(1-tr(c.owner)):0;
-    if(g>=SWITCH_MIN) ex.push(item('move',`${esc(c.name)} <small>${gbpk(c.balance)} at ${pc(c.rate)}</small>`,`Move to <b>${esc(bi.provider)}</b> ${pc(bi.rate)}: +${gbp(g)} a year after tax.`));
+  // FSCS limit: £120,000 per person per bank. Accounts are grouped by bank name; NS&I is Treasury-backed.
+  const FSCS=120000, bank=c=>{const n=String(c.provider||c.bank||c.name).trim(), w=n.split(/\s+/);
+    return (/^(the|bank|joint|easy|instant|fixed|cash|savings|first|united|post|west|national|royal|new)$/i.test(w[0])?w.slice(0,2).join(' '):w[0]).toLowerCase();};
+  const held=(o,b)=>sum(C.filter(c=>c.owner===o&&bank(c)===b),c=>c.balance), over=new Set();
+  C.forEach(c=>{const b=bank(c), k=c.owner+'|'+b, t=held(c.owner,b);
+    if(over.has(k)||t<=FSCS||/ns&i|premium bond|national savings/i.test(c.name)) return; over.add(k);
+    ex.push(item('soon',`${esc(c.provider||c.bank||c.name)} <small>${gbpk(t)}, ${esc(c.owner)}</small>`,`<b>${gbp(t-FSCS)}</b> is above the £120,000 FSCS limit.`));});
+  const room=new Map(), left=(o,x)=>{const k=o+'|'+x.provider; if(!room.has(k)) room.set(k,Math.max(0,FSCS-held(o,bank({name:x.provider})))); return room.get(k);};
+  // Spread one balance over the best instant rates, never past an account maximum or the FSCS limit.
+  const spread=c=>{const out=[]; let b=c.balance;
+    for(const x of (R.instant||[]).filter(okRate).sort((a,b)=>b.rate-a.rate)){
+      const n=Math.min(b,cap(x),left(c.owner,x)); if(n<1000||x.rate<=c.rate) continue;
+      out.push({x,n}); b-=n;}
+    return out;};
+  const anyRate=(R.instant||[]).some(okRate);
+  if(!anyRate&&L.some(c=>c.type==='instant')) ex.push(item('wait','Instant accounts','No instant rate on file passes the teaser rule, so nothing to compare.'));
+  if(anyRate) L.filter(c=>c.type==='instant').forEach(c=>{const parts=spread(c), g=sum(parts,p=>(p.x.rate-c.rate)*p.n)*(1-tr(c.owner)), all=parts.length===1&&parts[0].n>=c.balance;
+    if(!all&&parts.length===0&&bi&&c.rate<bi.rate){ex.push(item('stay',`${esc(c.name)} <small>${gbpk(c.balance)} at ${pc(c.rate)}</small>`,'The better banks are already at your FSCS limit.'));return;}
+    if(g>=SWITCH_MIN) parts.forEach(p=>room.set(c.owner+'|'+p.x.provider,left(c.owner,p.x)-p.n));
+    if(g>=SWITCH_MIN) ex.push(item('move',`${esc(c.name)} <small>${gbpk(c.balance)} at ${pc(c.rate)}</small>`,`Move ${parts.map(p=>`${all?'':gbp(p.n)+' '}to <b>${esc(p.x.provider)}</b> ${pc(p.x.rate)}`).join(', ')}: +${gbp(g)} a year after tax.`));
     else if(g>0) ex.push(item('stay',`${esc(c.name)} <small>${gbpk(c.balance)} at ${pc(c.rate)}</small>`,`Switching to the best rate gains only ${gbp(g)} a year after tax.`));
     else okStay.push(esc(c.name));});
   if(okStay.length) ex.push(item('stay',okStay.join(', '),'Already above the best instant rate.'));
   L.filter(c=>c.type==='fixed'&&dd(c.free)<=120&&b1).forEach(c=>{const bi=instFor(c.balance), g=b1&&bi?Math.max(0,(net1(b1.rate,c.owner,Math.max(0,dd(c.free)))-bi.rate*(1-trEnd(c.owner,Math.max(0,dd(c.free))+365)))*c.balance):0;
-    ex.push(item('soon',`${esc(c.name)} <small>${gbpk(c.balance)} frees ${fmtD(c.free)}</small>`,`Fix what isn't needed for a year at <b>${esc(b1.provider)}</b> (up to +${gbp(g)} a year after tax); the rest to instant.`));});
+    ex.push(item('soon',`${esc(c.name)} <small>${gbpk(c.balance)} frees ${fmtD(c.free)}</small>`,`Fix what isn't needed for a year at <b>${esc(b1.provider)}</b>${g>=1?` (up to +${gbp(g)} a year after tax)`:''}; the rest to instant.`));});
   const lk=L.filter(c=>c.type==='fixed'&&dd(c.free)>120);
   if(lk.length) ex.push(item('wait',lk.map(c=>esc(c.name)).join(', '),'Locked. Nothing to do until they mature.'));
   const rl=L.filter(c=>c.type==='relief');
@@ -530,7 +552,7 @@ function renderCash(){
       <section class="cb rec"><h3>What to do</h3>
         <div class="rh">New money</div>${nm.join('')}
         <div class="rh">Accounts over £2,000</div>${ex.join('')}
-        <p class="rule">Switch only for £${SWITCH_MIN}+ a year after tax. ${noTax?'Tax rates not set: figures assume no tax. ':OW.map(o=>`${esc(o)}: ${Math.round(taxRate(o)*100)}% tax on interest${allow(taxRate(o))?` over £${allow(taxRate(o)).toLocaleString('en-GB')}`:''}.`).join(' ')} <button class="linkbtn" id="taxBtn">${noTax?'Set tax rates':'Change'}</button></p>
+        <p class="rule">Switch only for £${SWITCH_MIN}+ a year after tax. At most £120,000 each per bank. ${noTax?'Tax rates not set: figures assume no tax. ':OW.map(o=>`${esc(o)}: ${Math.round(taxRate(o)*100)}% tax on interest${allow(taxRate(o))?` over £${allow(taxRate(o)).toLocaleString('en-GB')}`:''}.`).join(' ')} <button class="linkbtn" id="taxBtn">${noTax?'Set tax rates':'Change'}</button></p>
       </section>
 
     </div></div>`;
