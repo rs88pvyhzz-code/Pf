@@ -1,6 +1,6 @@
 {
  "asof": "2026-12-28",
- "source": "DepositScout, Moneyfacts, MoneySuperMarket, Save Sterling, Finder and The Money Unpacked, checked 28 Dec 2026. FSCS-protected UK banks only; Sharia and non-FSCS products excluded.",
+ "source": "DepositScout, Moneyfacts, MoneySuperMarket, Save Sterling, Finder, The Money Unpacked and provider sites, checked 28 Dec 2026. FSCS-protected UK banks only; Sharia, Indian-owned and non-FSCS products excluded.",
  "categories": {
   "instant": [
    {
@@ -21,21 +21,21 @@
     "note": "Morgan Stanley 1 Year Fixed (via Raisin) · FSCS · £1,000 min"
    },
    {
-    "provider": "Union Bank of India",
+    "provider": "Zopa",
     "rate": 0.0535,
-    "note": "Union Bank of India UK 1 Year Fixed · FSCS · £1,000 min"
+    "note": "Zopa Fixed Term Pot 1 Year · FSCS · £1 min · app only"
    }
   ],
   "2y": [
    {
-    "provider": "Castle Trust",
-    "rate": 0.0545,
-    "note": "Castle Trust 2 Year Fixed Rate e-Saver · FSCS · £1,000 min"
-   },
-   {
     "provider": "Morgan Stanley",
     "rate": 0.0543,
     "note": "Morgan Stanley 2 Year Fixed (via Raisin) · FSCS · £1,000 min"
+   },
+   {
+    "provider": "StreamBank",
+    "rate": 0.054,
+    "note": "StreamBank 2 Year Fixed Rate Account · FSCS · £1,000 min"
    }
   ]
  }
